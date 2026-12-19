@@ -23,8 +23,13 @@ st.markdown(
     }
     .nomor { text-align:center; font-size: 22px; color:#2E86AB; font-weight:700; }
     .waktu { text-align:center; font-size: 28px; font-weight:700; }
+    .jalur { height: 12px; background: #e6e9ee; border-radius: 6px; overflow: hidden; margin-top: 4px; }
+    .isi { height: 100%; background: #3BB273; border-radius: 6px; transition: width .1s linear; }
     .feedback { text-align:center; font-size: 26px; font-weight:700; padding: 6px; }
-    div[data-testid="stTextInput"] input { font-size: 40px; text-align:center; height: 72px; font-weight: 700; }
+    div[data-testid="stTextInputRootElement"] { height: 76px !important; }
+    div[data-testid="stTextInput"] input { font-size: 40px; text-align: center; font-weight: 700; height: 76px; }
+    div[data-testid="stTextInput"] input::placeholder { font-size: 18px; font-weight: 400; }
+    div[data-testid="InputInstructions"] { display: none; }
     div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
         font-size: 22px; font-weight: 700; padding: 10px 28px; border-radius: 14px;
     }
@@ -156,19 +161,46 @@ def halaman_atur():
 # ---------------------------------------------------------------------------
 # Halaman 2: kuis (soal satu per satu)
 # ---------------------------------------------------------------------------
-@st.fragment(run_every=0.25)
-def hitung_mundur(nomor_soal):
-    # fragmen ini hanya memperbarui waktu, dan memindah ke soal berikutnya bila waktu habis
-    if S.fase != "kuis" or S.idx != nomor_soal:
-        return
-    sisa = S.waktu_per_soal - (time.time() - S.mulai_soal)
-    if sisa <= 0:
-        catat(None, habis_waktu=True)
-        st.rerun(scope="app")
-        return
-    warna = "#3BB273" if sisa > S.waktu_per_soal * 0.5 else ("#E4A72E" if sisa > S.waktu_per_soal * 0.25 else "#E4572E")
-    st.progress(max(0.0, sisa / S.waktu_per_soal))
-    st.markdown(f"<div class='waktu' style='color:{warna}'>⏱️ {sisa:0.0f} detik</div>", unsafe_allow_html=True)
+# Skrip di browser: hitung mundur, fokus otomatis ke kotak jawaban, dan kirim otomatis saat waktu habis.
+# Dipasang sekali per halaman. Hitung mundur berjalan di browser, jadi tidak perlu bolak-balik ke server
+# setiap detik (sebelumnya inilah yang kadang membuat kotak jawaban tidak muncul).
+SKRIP_KUIS = """
+<script>
+if (!window.__kuisBerjalan) {
+  window.__kuisBerjalan = true;
+  let soalAktif = null, batas = 0, total = 1, sudahKirim = false;
+  setInterval(() => {
+    const t = document.querySelector('.timer[data-q]');
+    if (!t) { soalAktif = null; return; }
+    const q = t.dataset.q;
+    if (q !== soalAktif) {               // soal baru: mulai hitung mundur dari sisa waktu dari server
+      soalAktif = q;
+      total = parseFloat(t.dataset.total);
+      batas = performance.now() + parseFloat(t.dataset.sisa) * 1000;
+      sudahKirim = false;
+    }
+    const sisa = Math.max(0, (batas - performance.now()) / 1000);
+    const frac = sisa / total;
+    const warna = frac > 0.5 ? '#3BB273' : (frac > 0.25 ? '#E4A72E' : '#E4572E');
+    const bar = t.querySelector('.isi'), angka = t.querySelector('.angka');
+    if (bar) { bar.style.width = (frac * 100) + '%'; bar.style.background = warna; }
+    if (angka) { angka.textContent = Math.ceil(sisa) + ' detik'; angka.style.color = warna; }
+
+    const input = document.querySelector('input[aria-label="Jawabanmu"]');
+    if (input) {
+      input.setAttribute('inputmode', 'numeric');
+      input.setAttribute('autocomplete', 'off');
+      const aktif = document.activeElement;
+      if (!aktif || aktif === document.body) input.focus();
+    }
+    if (sisa <= 0 && !sudahKirim) {      // waktu habis: kirim form, server mencatat "Waktu habis"
+      const tombol = document.querySelector('[data-testid="stFormSubmitButton"] button');
+      if (tombol) { sudahKirim = true; tombol.click(); }
+    }
+  }, 100);
+}
+</script>
+"""
 
 
 def halaman_kuis():
@@ -183,39 +215,32 @@ def halaman_kuis():
     st.markdown(f"<div class='nomor'>Soal nomor {S.idx + 1}</div>", unsafe_allow_html=True)
     st.markdown(f"<div class='soal'>{a} + {b} = ?</div>", unsafe_allow_html=True)
 
-    hitung_mundur(S.idx)
-
+    sisa = max(0.0, S.waktu_per_soal - (time.time() - S.mulai_soal))
+    st.markdown(
+        f"""<div class='timer' data-q='{S.idx}' data-sisa='{sisa:.2f}' data-total='{S.waktu_per_soal}'>
+              <div class='jalur'><div class='isi' style='width:{sisa / S.waktu_per_soal * 100:.0f}%'></div></div>
+              <div class='waktu'>⏱️ <span class='angka'>{sisa:.0f} detik</span></div>
+            </div>""",
+        unsafe_allow_html=True,
+    )
     # Tekan Enter di kotak jawaban langsung mengirim jawaban (tombol Jawab tetap ada).
     with st.form(key=f"form_{S.idx}", clear_on_submit=True, border=False, enter_to_submit=True):
         teks = st.text_input("Jawabanmu", placeholder="Ketik jawaban lalu tekan Enter",
                              max_chars=3, key=f"jawab_{S.idx}")
         kirim = st.form_submit_button("✅ Jawab", type="primary", width="stretch")
 
-    # Kursor otomatis berada di kotak jawaban, jadi anak cukup mengetik lalu tekan Enter.
-    st.html(
-        """
-        <script>
-        if (!window.__fokusJawaban) {
-            window.__fokusJawaban = setInterval(() => {
-                const el = document.querySelector('input[aria-label="Jawabanmu"]');
-                if (!el) return;
-                el.setAttribute('inputmode', 'numeric');
-                el.setAttribute('autocomplete', 'off');
-                const aktif = document.activeElement;
-                if (!aktif || aktif === document.body) el.focus();
-            }, 200);
-        }
-        </script>
-        """,
-        unsafe_allow_javascript=True,
-    )
+    st.html(SKRIP_KUIS, unsafe_allow_javascript=True)
 
-    if kirim:
+    if kirim and S.idx < len(S.soal):
+        terlambat = time.time() - S.mulai_soal >= S.waktu_per_soal - 0.3
         teks = (teks or "").strip()
-        if not teks.isdigit():
+        if terlambat:
+            catat(None, habis_waktu=True)
+            st.rerun()
+        elif not teks.isdigit():
             S.umpan_balik = ("✏️ Ketik angka dulu, ya!", "#2E86AB")
             st.rerun()
-        elif S.idx < len(S.soal):
+        else:
             catat(int(teks))
             st.rerun()
 
