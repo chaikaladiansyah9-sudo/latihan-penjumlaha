@@ -1,0 +1,317 @@
+"""
+Latihan Penjumlahan Kelas 1 SD
+Jalankan dengan:  streamlit run app.py
+"""
+import random
+import time
+
+import pandas as pd
+import streamlit as st
+
+st.set_page_config(page_title="Ayo Berhitung!", page_icon="➕", layout="centered")
+
+# ---------------------------------------------------------------------------
+# Gaya tampilan
+# ---------------------------------------------------------------------------
+st.markdown(
+    """
+    <style>
+    .soal {
+        font-size: 96px; font-weight: 800; text-align: center;
+        color: #1f3b57; background: #EEF6FC; border-radius: 24px;
+        padding: 24px 0; margin: 8px 0 16px 0; letter-spacing: 4px;
+    }
+    .nomor { text-align:center; font-size: 22px; color:#2E86AB; font-weight:700; }
+    .waktu { text-align:center; font-size: 28px; font-weight:700; }
+    .feedback { text-align:center; font-size: 26px; font-weight:700; padding: 6px; }
+    div[data-testid="stTextInput"] input { font-size: 40px; text-align:center; height: 72px; font-weight: 700; }
+    div.stButton > button, div[data-testid="stFormSubmitButton"] > button {
+        font-size: 22px; font-weight: 700; padding: 10px 28px; border-radius: 14px;
+    }
+    </style>
+    """,
+    unsafe_allow_html=True,
+)
+
+# ---------------------------------------------------------------------------
+# State
+# ---------------------------------------------------------------------------
+DEFAULTS = {
+    "fase": "atur",        # atur -> kuis -> selesai
+    "soal": [],            # list of (a, b)
+    "idx": 0,
+    "hasil": [],           # list of dict per soal
+    "mulai_soal": 0.0,
+    "waktu_per_soal": 10,
+    "angka": [1, 2, 3, 4],
+    "jumlah_soal": 20,
+    "umpan_balik": None,   # (teks, warna) dari soal sebelumnya
+    "tukar": False,
+    "lawan": "1 – 10 (semua)",
+}
+for k, v in DEFAULTS.items():
+    st.session_state.setdefault(k, v)
+S = st.session_state
+
+
+RENTANG_LAWAN = {
+    "1 – 5": (1, 5),
+    "6 – 10": (6, 10),
+    "1 – 10 (semua)": (1, 10),
+}
+
+
+def buat_soal(angka, n):
+    """Angka terpilih (1–10) ditambah 1 s.d. 10. Diacak tanpa soal sama berturut-turut."""
+    lo, hi = RENTANG_LAWAN[S.lawan]
+    kumpulan = [(a, b) for a in angka for b in range(lo, hi + 1)]
+    soal = []
+    while len(soal) < n:
+        blok = kumpulan[:]
+        random.shuffle(blok)
+        for s in blok:
+            if soal and soal[-1] == s and len(kumpulan) > 1:
+                continue
+            soal.append(s)
+            if len(soal) == n:
+                break
+    # kadang posisi angka ditukar supaya anak terbiasa (mis. 7 + 3 dan 3 + 7)
+    if S.tukar:
+        soal = [(b, a) if random.random() < 0.5 else (a, b) for a, b in soal]
+    return soal
+
+
+def mulai_kuis():
+    S.soal = buat_soal(S.angka, S.jumlah_soal)
+    S.idx = 0
+    S.hasil = []
+    S.umpan_balik = None
+    S.fase = "kuis"
+    S.mulai_soal = time.time()
+
+
+def catat(jawaban, habis_waktu=False):
+    a, b = S.soal[S.idx]
+    durasi = min(time.time() - S.mulai_soal, S.waktu_per_soal)
+    benar = (not habis_waktu) and jawaban == a + b
+    S.hasil.append(
+        {
+            "No": S.idx + 1,
+            "Soal": f"{a} + {b}",
+            "Kunci": a + b,
+            "Jawaban": "–" if habis_waktu else str(int(jawaban)),
+            "Status": "Benar" if benar else ("Waktu habis" if habis_waktu else "Salah"),
+            "Waktu (detik)": round(durasi, 1),
+            "Angka": a,
+        }
+    )
+    if benar:
+        S.umpan_balik = ("🎉 Hebat, benar!", "#3BB273")
+    elif habis_waktu:
+        S.umpan_balik = (f"⏰ Waktu habis. {a} + {b} = {a + b}", "#E4A72E")
+    else:
+        S.umpan_balik = (f"🙂 Belum tepat. {a} + {b} = {a + b}", "#E4572E")
+    S.idx += 1
+    S.mulai_soal = time.time()
+    if S.idx >= len(S.soal):
+        S.fase = "selesai"
+
+
+# ---------------------------------------------------------------------------
+# Halaman 1: pengaturan
+# ---------------------------------------------------------------------------
+def halaman_atur():
+    st.title("➕ Ayo Berhitung!")
+    st.caption("Latihan penjumlahan untuk anak kelas 1 SD")
+
+    S.angka = st.multiselect(
+        "Pilih angka yang mau dilatih",
+        options=list(range(1, 11)),
+        default=S.angka,
+        help="Contoh: pilih 1 dan 2 → soal 1 + … dan 2 + …",
+    )
+    S.lawan = st.radio(
+        "Ditambah dengan angka",
+        options=list(RENTANG_LAWAN),
+        index=list(RENTANG_LAWAN).index(S.lawan),
+        horizontal=True,
+        help="1 – 5: soal lebih mudah (mis. 3 + 4). 6 – 10: soal lebih menantang (mis. 3 + 8).",
+    )
+    c1, c2 = st.columns(2)
+    S.jumlah_soal = c1.number_input("Jumlah soal", min_value=1, max_value=200, value=S.jumlah_soal, step=1)
+    S.waktu_per_soal = c2.number_input("Waktu per soal (detik)", min_value=3, max_value=120,
+                                       value=S.waktu_per_soal, step=1)
+    S.tukar = st.checkbox("Acak posisi angka (mis. 3 + 7 dan 7 + 3)", value=S.tukar)
+
+    if S.angka:
+        lo, hi = RENTANG_LAWAN[S.lawan]
+        contoh = ", ".join(f"{a} + {lo} … {a} + {hi}" for a in sorted(S.angka))
+        st.info(f"Soal yang akan muncul: {contoh}")
+
+    if st.button("▶️ Mulai", type="primary", disabled=not S.angka, width="stretch"):
+        mulai_kuis()
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Halaman 2: kuis (soal satu per satu)
+# ---------------------------------------------------------------------------
+@st.fragment(run_every=0.25)
+def hitung_mundur(nomor_soal):
+    # fragmen ini hanya memperbarui waktu, dan memindah ke soal berikutnya bila waktu habis
+    if S.fase != "kuis" or S.idx != nomor_soal:
+        return
+    sisa = S.waktu_per_soal - (time.time() - S.mulai_soal)
+    if sisa <= 0:
+        catat(None, habis_waktu=True)
+        st.rerun(scope="app")
+        return
+    warna = "#3BB273" if sisa > S.waktu_per_soal * 0.5 else ("#E4A72E" if sisa > S.waktu_per_soal * 0.25 else "#E4572E")
+    st.progress(max(0.0, sisa / S.waktu_per_soal))
+    st.markdown(f"<div class='waktu' style='color:{warna}'>⏱️ {sisa:0.0f} detik</div>", unsafe_allow_html=True)
+
+
+def halaman_kuis():
+    a, b = S.soal[S.idx]
+    total = len(S.soal)
+    st.progress(S.idx / total, text=f"Soal {S.idx + 1} dari {total}")
+
+    if S.umpan_balik:
+        teks, warna = S.umpan_balik
+        st.markdown(f"<div class='feedback' style='color:{warna}'>{teks}</div>", unsafe_allow_html=True)
+
+    st.markdown(f"<div class='nomor'>Soal nomor {S.idx + 1}</div>", unsafe_allow_html=True)
+    st.markdown(f"<div class='soal'>{a} + {b} = ?</div>", unsafe_allow_html=True)
+
+    hitung_mundur(S.idx)
+
+    # Tekan Enter di kotak jawaban langsung mengirim jawaban (tombol Jawab tetap ada).
+    with st.form(key=f"form_{S.idx}", clear_on_submit=True, border=False, enter_to_submit=True):
+        teks = st.text_input("Jawabanmu", placeholder="Ketik jawaban lalu tekan Enter",
+                             max_chars=3, key=f"jawab_{S.idx}")
+        kirim = st.form_submit_button("✅ Jawab", type="primary", width="stretch")
+
+    # Kursor otomatis berada di kotak jawaban, jadi anak cukup mengetik lalu tekan Enter.
+    st.html(
+        """
+        <script>
+        if (!window.__fokusJawaban) {
+            window.__fokusJawaban = setInterval(() => {
+                const el = document.querySelector('input[aria-label="Jawabanmu"]');
+                if (!el) return;
+                el.setAttribute('inputmode', 'numeric');
+                el.setAttribute('autocomplete', 'off');
+                const aktif = document.activeElement;
+                if (!aktif || aktif === document.body) el.focus();
+            }, 200);
+        }
+        </script>
+        """,
+        unsafe_allow_javascript=True,
+    )
+
+    if kirim:
+        teks = (teks or "").strip()
+        if not teks.isdigit():
+            S.umpan_balik = ("✏️ Ketik angka dulu, ya!", "#2E86AB")
+            st.rerun()
+        elif S.idx < len(S.soal):
+            catat(int(teks))
+            st.rerun()
+
+    if st.button("⏹️ Berhenti", help="Akhiri latihan dan lihat hasil soal yang sudah dikerjakan"):
+        S.fase = "selesai"
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+# Halaman 3: ringkasan evaluasi
+# ---------------------------------------------------------------------------
+def halaman_selesai():
+    st.title("🏁 Hasil Latihan")
+    df = pd.DataFrame(S.hasil)
+    if df.empty:
+        st.info("Belum ada soal yang dikerjakan.")
+    else:
+        n = len(df)
+        benar = int((df["Status"] == "Benar").sum())
+        salah = int((df["Status"] == "Salah").sum())
+        habis = int((df["Status"] == "Waktu habis").sum())
+        nilai = round(benar / n * 100)
+        dijawab = df[df["Status"] != "Waktu habis"]
+        rata = dijawab["Waktu (detik)"].mean() if not dijawab.empty else None
+        rata_benar = df[df["Status"] == "Benar"]["Waktu (detik)"].mean() if benar else None
+
+        bintang = "⭐⭐⭐" if nilai >= 90 else ("⭐⭐" if nilai >= 70 else ("⭐" if nilai >= 50 else ""))
+        pesan = ("Luar biasa!" if nilai >= 90 else "Bagus sekali!" if nilai >= 70
+                 else "Terus berlatih, ya!" if nilai >= 50 else "Ayo coba lagi, pasti bisa!")
+        st.markdown(f"<div class='soal' style='font-size:64px'>Nilai {nilai} {bintang}</div>", unsafe_allow_html=True)
+        st.markdown(f"<div class='feedback' style='color:#2E86AB'>{pesan}</div>", unsafe_allow_html=True)
+
+        c = st.columns(4)
+        c[0].metric("Benar", f"{benar}/{n}")
+        c[1].metric("Salah", salah)
+        c[2].metric("Waktu habis", habis)
+        c[3].metric("Total waktu", f"{df['Waktu (detik)'].sum():.0f} dtk")
+
+        st.subheader("⚡ Kecepatan")
+        k = st.columns(3)
+        k[0].metric("Rata-rata menjawab", f"{rata:.1f} dtk" if rata is not None else "–")
+        k[1].metric("Rata-rata jawaban benar", f"{rata_benar:.1f} dtk" if rata_benar is not None else "–")
+        if not dijawab.empty:
+            tercepat = dijawab.loc[dijawab["Waktu (detik)"].idxmin()]
+            k[2].metric("Tercepat", f"{tercepat['Waktu (detik)']:.1f} dtk", tercepat["Soal"], delta_color="off")
+            batas = S.waktu_per_soal
+            label = ("Sangat cepat 🚀" if rata <= batas / 3 else "Cepat 👍" if rata <= batas * 2 / 3
+                     else "Masih perlu dilatih 🐢")
+            st.write(f"Kecepatan rata-rata: **{label}** (batas waktu {batas} detik per soal)")
+
+        st.caption("Waktu menjawab tiap soal (detik)")
+        st.bar_chart(df.set_index("No")["Waktu (detik)"])
+
+        st.subheader("📊 Per angka")
+        per = (df.groupby("Angka")
+                 .agg(Soal=("Status", "size"),
+                      Benar=("Status", lambda s: int((s == "Benar").sum())),
+                      **{"Rata-rata waktu (dtk)": ("Waktu (detik)", "mean")})
+                 .reset_index())
+        per["Ketepatan"] = (per["Benar"] / per["Soal"] * 100).round().astype(int).astype(str) + "%"
+        per["Rata-rata waktu (dtk)"] = per["Rata-rata waktu (dtk)"].round(1)
+        per["Angka"] = per["Angka"].astype(str) + " + …"
+        st.dataframe(per, hide_index=True, width="stretch")
+
+        perlu = df[df["Status"] != "Benar"]
+        if not perlu.empty:
+            st.subheader("🔁 Perlu dilatih lagi")
+            st.write(", ".join(f"{r.Soal} = {r.Kunci}" for r in perlu.itertuples()))
+
+        st.subheader("📝 Rincian jawaban")
+
+        # Warna latar + warna teks gelap ditulis jelas, supaya terbaca di tema terang maupun gelap.
+        def warnai(row):
+            latar, teks = {
+                "Benar": ("#D4F4E0", "#0B5D2A"),
+                "Salah": ("#FBD9D5", "#8A1C12"),
+                "Waktu habis": ("#FCEBC4", "#7A4B00"),
+            }[row["Status"]]
+            return [f"background-color: {latar}; color: {teks}; font-weight: 600"] * len(row)
+
+        tabel = df.drop(columns=["Angka"]).copy()
+        tampil = tabel.style.apply(warnai, axis=1).format(
+            {"Waktu (detik)": "{:.1f}",
+             "Status": lambda s: {"Benar": "✅ Benar", "Salah": "❌ Salah", "Waktu habis": "⏰ Waktu habis"}[s]})
+        st.dataframe(tampil, hide_index=True, width="stretch")
+        st.download_button("⬇️ Unduh hasil (CSV)", df.drop(columns=["Angka"]).to_csv(index=False),
+                           file_name="hasil_latihan.csv", mime="text/csv")
+
+    b1, b2 = st.columns(2)
+    if b1.button("🔄 Ulangi (pengaturan sama)", type="primary", width="stretch"):
+        mulai_kuis()
+        st.rerun()
+    if b2.button("⚙️ Ubah pengaturan", width="stretch"):
+        S.fase = "atur"
+        st.rerun()
+
+
+# ---------------------------------------------------------------------------
+{"atur": halaman_atur, "kuis": halaman_kuis, "selesai": halaman_selesai}[S.fase]()
