@@ -2,8 +2,11 @@
 Latihan Penjumlahan Kelas 1 SD
 Jalankan dengan:  streamlit run app.py
 """
+import hmac
+import os
 import random
 import time
+from pathlib import Path
 
 import pandas as pd
 import streamlit as st
@@ -52,6 +55,7 @@ DEFAULTS = {
     "jumlah_soal": 20,
     "umpan_balik": None,   # (teks, warna) dari soal sebelumnya
     "tukar": False,
+    "user": None,          # nama user yang sedang login
     "lawan": "1 – 10 (semua)",
 }
 for k, v in DEFAULTS.items():
@@ -123,11 +127,78 @@ def catat(jawaban, habis_waktu=False):
 
 
 # ---------------------------------------------------------------------------
+# Login
+# Daftar user dibaca dari:
+#   1) Secrets Streamlit  -> bagian [users] (di Streamlit Cloud: Manage app > Settings > Secrets,
+#                            di komputer: file .streamlit/secrets.toml)
+#   2) File .env          -> baris USERS=nama1:password1,nama2:password2
+# Kalau keduanya ada, isinya digabung.
+# ---------------------------------------------------------------------------
+def baca_env(path=".env"):
+    data = {}
+    p = Path(__file__).parent / path
+    if p.exists():
+        for baris in p.read_text(encoding="utf-8").splitlines():
+            baris = baris.strip()
+            if baris and not baris.startswith("#") and "=" in baris:
+                k, v = baris.split("=", 1)
+                data[k.strip()] = v.strip().strip('"').strip("'")
+    return data
+
+
+def daftar_user():
+    users = {}
+    try:
+        if "users" in st.secrets:
+            users.update({str(k).strip().lower(): str(v) for k, v in st.secrets["users"].items()})
+    except Exception:
+        pass  # belum ada secrets.toml: tidak apa-apa
+    teks = os.environ.get("USERS") or baca_env().get("USERS", "")
+    for pasangan in teks.split(","):
+        if ":" in pasangan:
+            nama, pw = pasangan.split(":", 1)
+            if nama.strip():
+                users[nama.strip().lower()] = pw.strip()
+    return users
+
+
+def halaman_login():
+    st.title("➕ Ayo Berhitung!")
+    st.caption("Silakan masuk dulu untuk mulai latihan")
+    users = daftar_user()
+    if not users:
+        st.error("Belum ada user yang terdaftar. Tambahkan user di Secrets (bagian [users]) atau di file .env.")
+        return
+    with st.form("login", border=True, enter_to_submit=True):
+        nama = st.text_input("Nama pengguna")
+        pw = st.text_input("Kata sandi", type="password")
+        masuk = st.form_submit_button("🔑 Masuk", type="primary", width="stretch")
+    if masuk:
+        kunci = nama.strip().lower()
+        benar = kunci in users and hmac.compare_digest(pw.encode(), users[kunci].encode())
+        if benar:
+            S.user = kunci
+            S.fase = "atur"
+            st.rerun()
+        else:
+            st.error("Nama pengguna atau kata sandi salah.")
+
+
+def keluar():
+    for k in list(S.keys()):
+        del S[k]
+    st.rerun()
+
+
+# ---------------------------------------------------------------------------
 # Halaman 1: pengaturan
 # ---------------------------------------------------------------------------
 def halaman_atur():
-    st.title("➕ Ayo Berhitung!")
-    st.caption("Latihan penjumlahan untuk anak kelas 1 SD")
+    kiri, kanan = st.columns([4, 1])
+    kiri.title("➕ Ayo Berhitung!")
+    kiri.caption(f"Halo, **{S.user}**! Latihan penjumlahan untuk anak kelas 1 SD")
+    if kanan.button("🚪 Keluar", width="stretch"):
+        keluar()
 
     S.angka = st.multiselect(
         "Pilih angka yang mau dilatih",
@@ -327,7 +398,7 @@ def halaman_selesai():
              "Status": lambda s: {"Benar": "✅ Benar", "Salah": "❌ Salah", "Waktu habis": "⏰ Waktu habis"}[s]})
         st.dataframe(tampil, hide_index=True, width="stretch")
         st.download_button("⬇️ Unduh hasil (CSV)", df.drop(columns=["Angka"]).to_csv(index=False),
-                           file_name="hasil_latihan.csv", mime="text/csv")
+                           file_name=f"hasil_latihan_{S.user}_{time.strftime('%Y%m%d_%H%M')}.csv", mime="text/csv")
 
     b1, b2 = st.columns(2)
     if b1.button("🔄 Ulangi (pengaturan sama)", type="primary", width="stretch"):
@@ -339,4 +410,8 @@ def halaman_selesai():
 
 
 # ---------------------------------------------------------------------------
-{"atur": halaman_atur, "kuis": halaman_kuis, "selesai": halaman_selesai}[S.fase]()
+if not S.user or S.user not in daftar_user():
+    S.user = None
+    halaman_login()
+else:
+    {"atur": halaman_atur, "kuis": halaman_kuis, "selesai": halaman_selesai}[S.fase]()
