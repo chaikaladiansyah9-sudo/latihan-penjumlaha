@@ -1,2 +1,2 @@
-# latihan-penjumlaha
-latihan penjumlah anak SD
+# latihan-penjumlahan
+latihan penjumlahan anak SD
